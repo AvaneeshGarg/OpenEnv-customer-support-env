@@ -21,6 +21,7 @@ import uuid
 from typing import Any, Dict, Optional
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi import Body
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -111,11 +112,13 @@ async def health():
 
 
 @app.post("/reset", response_model=Observation)
-async def reset(request: ResetRequest):
+async def reset(request: Optional[ResetRequest] = Body(default=None)):
     """
     Reset the environment for a new episode.
     Returns the initial Observation.
     """
+    if request is None:
+        request = ResetRequest()
     env = _get_env(request.session_id)
     try:
         obs = env.reset(
