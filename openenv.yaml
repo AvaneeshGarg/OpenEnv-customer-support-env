@@ -1,0 +1,170 @@
+# openenv.yaml — Customer Support Inbox OpenEnv
+# Compatible with: openenv validate (openenv-core CLI)
+
+name: customer-support-inbox
+version: "1.0.0"
+description: >
+  A real-world OpenEnv environment simulating a customer support inbox.
+  Agents handle incoming support tickets end-to-end: classifying urgency,
+  crafting empathetic responses, escalating complex issues to specialized
+  teams, and resolving tickets within SLA windows. Three tasks of increasing
+  difficulty test different facets of support agent competency.
+
+author: "OpenEnv Customer Support Inbox"
+license: "Apache-2.0"
+
+tags:
+  - customer-support
+  - NLP
+  - multi-turn
+  - real-world
+  - text-based
+  - classification
+  - dialogue
+
+# ── OpenEnv spec compliance ───────────────────────────────────────────────────
+spec_version: "1.0"
+
+# ── API server configuration (required by openenv validate) ───────────────────
+server:
+  base_url: "http://localhost:7860"
+  health_endpoint: "GET /health"
+  reset_endpoint: "POST /reset"
+  step_endpoint: "POST /step"
+  state_endpoint: "GET /state"
+
+# ── Environment metadata ──────────────────────────────────────────────────────
+domain: "customer-service"
+observation_type: "text-structured"
+action_type: "discrete-structured"
+reward_type: "dense"
+episode_type: "finite"
+
+# ── Tasks ─────────────────────────────────────────────────────────────────────
+tasks:
+  - id: task1
+    name: "ticket-triage"
+    difficulty: easy
+    description: >
+      Classify incoming tickets by category and priority.
+      Apply relevant tags for searchability.
+    max_turns: 5
+    min_score_to_pass: 0.70
+    ticket_pool: ["T001", "T004", "T006", "T007", "T010"]
+    metrics:
+      - classification_accuracy
+      - tag_quality
+      - efficiency
+
+  - id: task2
+    name: "guided-resolution"
+    difficulty: medium
+    description: >
+      Handle tickets end-to-end: classify, respond empathetically,
+      gather information as needed, and resolve within SLA.
+    max_turns: 8
+    min_score_to_pass: 0.65
+    ticket_pool: ["T001", "T003", "T005", "T007", "T008"]
+    metrics:
+      - classification_accuracy
+      - response_quality
+      - resolution_completeness
+      - sla_compliance
+      - efficiency
+
+  - id: task3
+    name: "vip-retention-escalation"
+    difficulty: hard
+    description: >
+      Handle an angry enterprise customer threatening to cancel their
+      $4,800/year subscription. Triage urgently, respond with executive
+      empathy, escalate to tier2, and retain the customer.
+    max_turns: 10
+    min_score_to_pass: 0.60
+    ticket_pool: ["T009"]
+    metrics:
+      - classification_accuracy
+      - response_quality
+      - escalation_appropriateness
+      - resolution_completeness
+      - customer_sentiment_improvement
+
+# ── Observation space ─────────────────────────────────────────────────────────
+observation_space:
+  type: object
+  fields:
+    ticket_id:         {type: string}
+    subject:           {type: string}
+    body:              {type: string}
+    status:            {type: string, enum: [open, in_progress, waiting_customer, escalated, resolved, closed]}
+    category:          {type: string, nullable: true, enum: [billing, technical, shipping, returns, account, complaint, general]}
+    priority:          {type: string, nullable: true, enum: [low, medium, high, urgent]}
+    tags:              {type: array,  items: {type: string}}
+    customer:          {type: object}
+    conversation:      {type: array}
+    turn_count:        {type: integer}
+    turns_remaining:   {type: integer}
+    time_to_sla:       {type: string}
+    task_id:           {type: string}
+    task_description:  {type: string}
+    task_objectives:   {type: array, items: {type: string}}
+    available_actions: {type: array, items: {type: string}}
+    last_action_result:{type: string, nullable: true}
+    last_reward:       {type: number}
+    episode_done:      {type: boolean}
+
+# ── Action space ──────────────────────────────────────────────────────────────
+action_space:
+  type: object
+  fields:
+    action_type:         {type: string, required: true, enum: [classify, respond, request_info, escalate, resolve, tag, assign]}
+    category:            {type: string, nullable: true}
+    priority:            {type: string, nullable: true}
+    response_text:       {type: string, nullable: true}
+    escalation_reason:   {type: string, nullable: true}
+    escalation_team:     {type: string, nullable: true, enum: [tier2, billing_specialist, engineering]}
+    resolution_notes:    {type: string, nullable: true}
+    resolution_category: {type: string, nullable: true, enum: [fixed, refunded, explained, workaround]}
+    tags:                {type: array,  nullable: true, items: {type: string}}
+    assigned_to:         {type: string, nullable: true}
+
+# ── Reward space ──────────────────────────────────────────────────────────────
+reward_space:
+  type: object
+  range: [0.0, 1.0]
+  fields:
+    score:             {type: number, range: [0.0, 1.0]}
+    cumulative_score:  {type: number, range: [0.0, 1.0]}
+    done:              {type: boolean}
+    breakdown:         {type: object}
+    feedback:          {type: string}
+    task_complete:     {type: boolean}
+
+# ── Baseline inference ────────────────────────────────────────────────────────
+baseline:
+  script: "inference.py"
+  seed: 42
+  env_vars:
+    required:
+      - HF_TOKEN
+    optional:
+      - API_BASE_URL
+      - MODEL_NAME
+      - OPENAI_API_KEY
+  expected_scores:
+    task1: 0.75
+    task2: 0.55
+    task3: 0.45
+  log_format:
+    start: "[START] task=<name> env=<benchmark> model=<model>"
+    step:  "[STEP]  step=<n> action=<type> reward=<0.00> done=<bool> error=<str|null>"
+    end:   "[END]   success=<bool> steps=<n> score=<0.00> rewards=<r1,...,rn>"
+
+# ── Deployment ────────────────────────────────────────────────────────────────
+deployment:
+  platform: huggingface-spaces
+  sdk: docker
+  port: 7860
+  memory_gb: 4
+  cpu_cores: 2
+  dockerfile: Dockerfile
