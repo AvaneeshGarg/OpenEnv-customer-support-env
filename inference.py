@@ -31,6 +31,12 @@ import time
 import textwrap
 from typing import Any, Dict, List, Optional
 
+# Ensure the package root is on sys.path so `environment` is importable
+# regardless of the working directory the runner uses.
+_here = os.path.dirname(os.path.abspath(__file__))
+if _here not in sys.path:
+    sys.path.insert(0, _here)
+
 # ── OpenAI client ─────────────────────────────────────────────────────────────
 try:
     from openai import OpenAI
@@ -39,9 +45,13 @@ except ImportError:
     sys.exit(1)
 
 # ── Environment ───────────────────────────────────────────────────────────────
-from environment import CustomerSupportEnv
-from environment.models import Action, ActionType, TicketCategory, TicketPriority
-from environment.tasks import TASK_DEFINITIONS
+try:
+    from environment import CustomerSupportEnv
+    from environment.models import Action, ActionType, TicketCategory, TicketPriority
+    from environment.tasks import TASK_DEFINITIONS
+except ImportError as _ie:
+    print(f"ERROR: Could not import environment package: {_ie}", file=sys.stderr)
+    sys.exit(1)
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 API_BASE_URL = os.getenv("API_BASE_URL", "https://api.openai.com/v1")
@@ -135,6 +145,17 @@ def call_llm(messages: List[Dict[str, str]], retry: int = 0) -> str:
         )
         return resp.choices[0].message.content or ""
     except Exception as exc:
+        # Some APIs don't support response_format — retry without it
+        try:
+            resp = client.chat.completions.create(
+                model=MODEL_NAME,
+                messages=messages,
+                temperature=0.1,
+                max_tokens=400,
+            )
+            return resp.choices[0].message.content or ""
+        except Exception:
+            pass
         if retry < MAX_RETRIES:
             time.sleep(2 ** retry)
             return call_llm(messages, retry + 1)
@@ -259,7 +280,7 @@ def run_episode(task_id: str, ticket_id: str) -> Dict[str, Any]:
                 break
 
         # Compute final score from grader info
-        final_info   = info if "info" in dir() else {}  # type: ignore[name-defined]
+        final_info   = info if "info" in locals() else {}  # type: ignore[name-defined]
         final_score  = float(final_info.get("final_grader_score",
                         sum(step_rewards) / max(len(step_rewards), 1)))
         final_score  = round(min(max(final_score, 0.0), 1.0), 2)
@@ -349,4 +370,9 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as _top_exc:
+        print(f"[END]   success=false steps=0 score=0.00 rewards=0.00", flush=True)
+        print(f"FATAL: {_top_exc}", file=sys.stderr, flush=True)
+        sys.exit(1)
