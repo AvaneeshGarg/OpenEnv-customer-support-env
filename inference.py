@@ -69,8 +69,14 @@ TASK_TICKET_MAP = {
     "task3": "T009",   # VIP retention (hard)
 }
 
-# ── OpenAI client setup ───────────────────────────────────────────────────────
-client = OpenAI(api_key=API_KEY, base_url=API_BASE_URL)
+# ── OpenAI client setup (deferred to avoid module-level crash) ────────────────
+client: Optional[OpenAI] = None
+
+def _get_client() -> OpenAI:
+    global client
+    if client is None:
+        client = OpenAI(api_key=API_KEY, base_url=API_BASE_URL)
+    return client
 
 # ── Prompts ───────────────────────────────────────────────────────────────────
 SYSTEM_PROMPT = textwrap.dedent("""
@@ -136,7 +142,7 @@ def build_user_prompt(obs: Dict[str, Any]) -> str:
 def call_llm(messages: List[Dict[str, str]], retry: int = 0) -> str:
     """Call LLM with exponential back-off. Returns raw string."""
     try:
-        resp = client.chat.completions.create(
+        resp = _get_client().chat.completions.create(
             model=MODEL_NAME,
             messages=messages,
             temperature=0.1,
@@ -144,10 +150,10 @@ def call_llm(messages: List[Dict[str, str]], retry: int = 0) -> str:
             response_format={"type": "json_object"},
         )
         return resp.choices[0].message.content or ""
-    except Exception as exc:
+    except Exception:
         # Some APIs don't support response_format — retry without it
         try:
-            resp = client.chat.completions.create(
+            resp = _get_client().chat.completions.create(
                 model=MODEL_NAME,
                 messages=messages,
                 temperature=0.1,
@@ -211,15 +217,23 @@ def parse_action(raw: str, available: List[str]) -> tuple[Action, Optional[str]]
 def run_episode(task_id: str, ticket_id: str) -> Dict[str, Any]:
     """
     Run one full episode. Emits strict [START]/[STEP]/[END] lines.
-    Returns result dict.
+    Returns result dict. Never raises — all exceptions are caught internally.
     """
-    task_def    = TASK_DEFINITIONS[task_id]
-    task_name   = task_def.name.replace(" ", "-").replace("&", "and").lower()  # e.g. "ticket-triage"
     step_rewards: List[float] = []
     steps        = 0
     success      = False
     final_score  = 0.0
     last_error: Optional[str] = None
+    task_name    = task_id  # fallback if TASK_DEFINITIONS lookup fails
+
+    try:
+        task_def  = TASK_DEFINITIONS[task_id]
+        task_name = task_def.name.replace(" ", "-").replace("&", "and").lower()
+    except Exception as e:
+        print(f"[START] task={task_name} env={BENCHMARK} model={MODEL_NAME}", flush=True)
+        print(f"[END]   success=false steps=0 score=0.00 rewards=0.00", flush=True)
+        return {"task_id": task_id, "task_name": task_name, "ticket_id": ticket_id,
+                "difficulty": "unknown", "score": 0.0, "success": False, "steps": 0, "rewards": []}
 
     # ── [START] ───────────────────────────────────────────────────────────
     print(f"[START] task={task_name} env={BENCHMARK} model={MODEL_NAME}", flush=True)
@@ -329,9 +343,14 @@ def main() -> int:
     results = []
 
     for task_id in ["task1", "task2", "task3"]:
-        ticket_id = TASK_TICKET_MAP[task_id]
+        ticket_id = TASK_TICKET_MAP.get(task_id, "T001")
         print(f"\n--- {task_id} | ticket {ticket_id} ---", flush=True)
-        result = run_episode(task_id, ticket_id)
+        try:
+            result = run_episode(task_id, ticket_id)
+        except Exception as e:
+            print(f"[END]   success=false steps=0 score=0.00 rewards=0.00", flush=True)
+            result = {"task_id": task_id, "task_name": task_id, "ticket_id": ticket_id,
+                      "difficulty": "unknown", "score": 0.0, "success": False, "steps": 0, "rewards": []}
         results.append(result)
         time.sleep(0.5)
 
